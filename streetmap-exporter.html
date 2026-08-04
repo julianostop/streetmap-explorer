@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Street Map Exporter</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --ink:#0e1013; --panel:#16181d; --panel-2:#1d2027; --line:#2a2e37;
+    --text:#e8eaed; --muted:#9aa1ad; --accent:#ff7a45; --accent-soft:rgba(255,122,69,.12);
+    --ok:#63d4a5; --mono:"SF Mono",Consolas,"Liberation Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:var(--sans);background:var(--ink);color:var(--text);display:flex;overflow:hidden}
+
+  /* ---------- Sidebar ---------- */
+  #sidebar{width:340px;min-width:340px;height:100%;overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+  #sidebar::-webkit-scrollbar{width:8px}
+  #sidebar::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+  header{padding:18px 18px 14px;border-bottom:1px solid var(--line)}
+  header h1{font-size:15px;font-weight:650;letter-spacing:.2px}
+  header p{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45}
+
+  section{padding:16px 18px;border-bottom:1px solid var(--line)}
+  section h2{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);margin-bottom:12px}
+
+  .row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .row:last-child{margin-bottom:0}
+  label.small{font-size:12px;color:var(--muted)}
+
+  input[type=text],input[type=number]{
+    width:100%;background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    padding:7px 10px;border-radius:6px;font-size:12.5px;font-family:var(--sans);outline:none}
+  input[type=text]:focus,input[type=number]:focus{border-color:var(--accent)}
+  input[type=number]{font-family:var(--mono)}
+
+  button{cursor:pointer;border:1px solid var(--line);background:var(--panel-2);color:var(--text);
+    padding:7px 12px;border-radius:6px;font-size:12.5px;font-family:var(--sans);transition:background .12s,border-color .12s}
+  button:hover{background:#252a33}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#1a0d05;font-weight:650}
+  button.primary:hover{background:#ff8d5f}
+  button.primary:disabled{background:#3a3e46;border-color:#3a3e46;color:#777;cursor:not-allowed}
+  button.active{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  button.ghost{background:transparent}
+  button.wfull{width:100%}
+
+  /* preset chips */
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .presets button{font-size:11.5px;padding:7px 6px;text-align:center}
+
+  /* color grid */
+  .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-bottom:12px}
+  .citem{display:flex;align-items:center;gap:8px}
+  .citem input[type=color]{width:26px;height:26px;border:1px solid var(--line);border-radius:5px;background:none;padding:1px;cursor:pointer}
+  .citem span{font-size:11.5px;color:var(--muted)}
+
+  .toggles{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;margin-bottom:12px}
+  .tog{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text);cursor:pointer;user-select:none}
+  .tog input{accent-color:var(--accent);width:14px;height:14px;cursor:pointer}
+
+  input[type=range]{width:100%;accent-color:var(--accent)}
+
+  /* data readouts */
+  .data{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--panel-2);
+    border:1px solid var(--line);border-radius:6px;padding:8px 10px;line-height:1.7;word-break:break-all}
+  .data b{color:var(--text);font-weight:600}
+  .dim-ok{color:var(--ok)} .dim-warn{color:var(--accent)}
+
+  .radio-row{display:flex;gap:14px;margin-bottom:10px}
+  .radio-row label{display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer}
+  .radio-row input{accent-color:var(--accent)}
+
+  /* progress */
+  #progressWrap{display:none;margin-top:10px}
+  #progressBar{height:6px;background:var(--panel-2);border-radius:3px;overflow:hidden;border:1px solid var(--line)}
+  #progressFill{height:100%;width:0%;background:var(--accent);transition:width .2s}
+  #progressTxt{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px}
+
+  .hint{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px}
+  .hint a{color:var(--accent)}
+
+  /* ---------- Map ---------- */
+  #mapwrap{flex:1;position:relative;height:100%}
+  #map{position:absolute;inset:0}
+  #exportMapContainer{position:fixed;left:0;top:0;width:1024px;height:1024px;opacity:0;pointer-events:none;z-index:-1}
+
+  /* selection dimension ribbon */
+  #dimRibbon{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:5;
+    background:rgba(14,16,19,.88);border:1px solid var(--line);border-radius:8px;padding:7px 14px;
+    font-family:var(--mono);font-size:12px;color:var(--text);display:none;backdrop-filter:blur(4px);white-space:nowrap}
+  #dimRibbon b{color:var(--accent)}
+
+  #drawHint{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:5;
+    background:rgba(14,16,19,.88);border:1px solid var(--accent);border-radius:8px;padding:7px 14px;
+    font-size:12.5px;display:none;backdrop-filter:blur(4px)}
+
+  .maplibregl-canvas-container.crosshair .maplibregl-canvas{cursor:crosshair !important}
+
+  .corner-handle{width:11px;height:11px;background:var(--accent);border:2px solid #fff;border-radius:50%;cursor:nwse-resize;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+
+  .maplibregl-ctrl-attrib{font-size:10px}
+
+  #toast{position:fixed;bottom:20px;right:20px;background:var(--panel-2);border:1px solid var(--line);
+    color:var(--text);padding:10px 16px;border-radius:8px;font-size:12.5px;display:none;z-index:99;max-width:340px;line-height:1.5}
+
+  @media (max-width:760px){
+    body{flex-direction:column}
+    #sidebar{width:100%;min-width:0;height:52%;order:2;border-right:none;border-top:1px solid var(--line)}
+    #mapwrap{height:48%;order:1}
+  }
+  @media (prefers-reduced-motion:reduce){ *{transition:none !important} }
+</style>
+</head>
+<body>
+
+<aside id="sidebar">
+  <header>
+    <h1>Street Map Exporter</h1>
+    <p>Selecione uma área, estilize e exporte PNGs de alta resolução. Dados © OpenStreetMap, tiles OpenFreeMap.</p>
+  </header>
+
+  <!-- LOCAL -->
+  <section>
+    <h2>Local</h2>
+    <div class="row">
+      <input type="text" id="searchInput" placeholder="Buscar cidade ou endereço…" aria-label="Buscar local">
+      <button id="searchBtn" title="Buscar">Ir</button>
+    </div>
+  </section>
+
+  <!-- ÁREA -->
+  <section>
+    <h2>Área de exportação</h2>
+    <div class="row">
+      <button id="drawBtn" class="wfull">✏ Desenhar retângulo</button>
+      <button id="clearBtn" class="ghost" title="Limpar seleção">✕</button>
+    </div>
+    <div class="data" id="bboxData">Nenhuma área selecionada.<br>Desenhe um retângulo no mapa.</div>
+    <p class="hint">Arraste os cantos para redimensionar ou o interior para mover.</p>
+  </section>
+
+  <!-- ESTILO -->
+  <section>
+    <h2>Estilo</h2>
+    <div class="presets" id="presetGrid"></div>
+
+    <div style="height:14px"></div>
+
+    <div class="cgrid">
+      <div class="citem"><input type="color" id="c_bg"><span>Fundo</span></div>
+      <div class="citem"><input type="color" id="c_water"><span>Água</span></div>
+      <div class="citem"><input type="color" id="c_park"><span>Parques</span></div>
+      <div class="citem"><input type="color" id="c_building"><span>Edifícios</span></div>
+      <div class="citem"><input type="color" id="c_roadHighway"><span>Rodovias</span></div>
+      <div class="citem"><input type="color" id="c_roadMajor"><span>Vias princ.</span></div>
+      <div class="citem"><input type="color" id="c_roadMinor"><span>Vias locais</span></div>
+      <div class="citem"><input type="color" id="c_label"><span>Rótulos</span></div>
+    </div>
+
+    <div class="toggles">
+      <label class="tog"><input type="checkbox" id="t_water">Água</label>
+      <label class="tog"><input type="checkbox" id="t_parks">Parques</label>
+      <label class="tog"><input type="checkbox" id="t_buildings">Edifícios</label>
+      <label class="tog"><input type="checkbox" id="t_labels">Rótulos</label>
+      <label class="tog"><input type="checkbox" id="t_paths">Trilhas/pedestres</label>
+      <label class="tog"><input type="checkbox" id="t_boundaries">Fronteiras</label>
+    </div>
+
+    <label class="small">Espessura das vias <span id="widthVal" style="font-family:var(--mono)">1.0×</span></label>
+    <input type="range" id="roadWidth" min="0.4" max="3" step="0.1" value="1">
+
+    <div class="row" style="margin-top:12px">
+      <button id="exportStyleBtn" class="wfull">Baixar estilo (JSON)</button>
+      <button id="importStyleBtn" class="wfull">Importar estilo</button>
+      <input type="file" id="importStyleFile" accept=".json,application/json" style="display:none">
+    </div>
+    <p class="hint">O JSON segue a <a href="https://maplibre.org/maplibre-style-spec/" target="_blank" rel="noopener">MapLibre Style Spec</a> — edite livremente e reimporte.</p>
+  </section>
+
+  <!-- EXPORTAR -->
+  <section>
+    <h2>Exportar</h2>
+    <div class="row">
+      <div style="flex:1">
+        <label class="small">Zoom</label>
+        <input type="number" id="zoomInput" min="4" max="20" step="0.1" value="14">
+      </div>
+      <div style="flex:1">
+        <label class="small">Largura (px)</label>
+        <input type="number" id="widthInput" min="256" max="20000" step="1">
+      </div>
+    </div>
+    <div class="data" id="dimData">Selecione uma área para calcular as dimensões.</div>
+
+    <div style="height:12px"></div>
+    <div class="radio-row">
+      <label><input type="radio" name="expMode" value="single" checked>PNG único</label>
+      <label><input type="radio" name="expMode" value="tiles">ZIP de tiles</label>
+    </div>
+    <label class="tog" style="margin-bottom:12px"><input type="checkbox" id="t_attrib" checked>Embutir crédito "© OpenStreetMap" na imagem</label>
+
+    <button id="exportBtn" class="primary wfull" disabled>Exportar</button>
+    <div id="progressWrap">
+      <div id="progressBar"><div id="progressFill"></div></div>
+      <div id="progressTxt"></div>
+      <button id="cancelBtn" class="ghost" style="margin-top:8px;width:100%">Cancelar</button>
+    </div>
+    <p class="hint">Acima de ~15.000 px de largura ou ~220 MP de área total, use o modo ZIP de tiles.</p>
+  </section>
+
+  <section style="border-bottom:none">
+    <p class="hint">Dados de mapa © colaboradores do OpenStreetMap (ODbL). Ao publicar imagens, mantenha o crédito. Tiles vetoriais servidos gratuitamente por OpenFreeMap.</p>
+  </section>
+</aside>
+
+<div id="mapwrap">
+  <div id="map"></div>
+  <div id="dimRibbon"></div>
+  <div id="drawHint">Clique e arraste para desenhar a área</div>
+</div>
+
+<div id="exportMapContainer"></div>
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+/* ================================================================
+   Street Map Exporter — mapa vetorial estilizável + export hi-res
+   ================================================================ */
+
+const TILE_JSON = 'https://tiles.openfreemap.org/planet';
+const GLYPHS    = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
+const FONT      = ['Noto Sans Regular'];
+const BLOCK     = 1024;               // px de cada bloco de renderização
+const MAX_SINGLE_AREA = 220e6;        // ~220 MP: acima disso, força modo tiles
+const MAX_SINGLE_SIDE = 15000;
+
+/* ---------------- Estado ---------------- */
+let params = null;          // parâmetros de estilo atuais
+let customStyle = null;     // estilo JSON importado (modo avançado)
+let bbox = null;            // {w,s,e,n}
+let drawMode = false;
+let cancelExport = false;
+let cornerMarkers = [];
+
+/* ---------------- Presets ---------------- */
+const PRESETS = {
+  'Mínimo claro': {
+    bg:'#f7f5f1', water:'#e3e1dc', park:'#eae8e2', building:'#ece9e3',
+    roadHighway:'#1f1f1f', roadMajor:'#3a3a3a', roadMinor:'#6b6b6b', label:'#333333',
+    showWater:true, showParks:false, showBuildings:false, showLabels:false,
+    showPaths:false, showBoundaries:false, roadWidth:1
+  },
+  'Mínimo escuro': {
+    bg:'#101114', water:'#1a1c21', park:'#16181d', building:'#181a1f',
+    roadHighway:'#f2f2f2', roadMajor:'#c9c9c9', roadMinor:'#8a8a8a', label:'#cccccc',
+    showWater:true, showParks:false, showBuildings:false, showLabels:false,
+    showPaths:false, showBoundaries:false, roadWidth:1
+  },
+  'Detalhado claro': {
+    bg:'#eee9e1', water:'#a9cbe0', park:'#c4ddb4', building:'#ddd5c8',
+    roadHighway:'#e89a4c', roadMajor:'#ffffff', roadMinor:'#ffffff', label:'#4a4238',
+    showWater:true, showParks:true, showBuildings:true, showLabels:true,
+    showPaths:true, showBoundaries:false, roadWidth:1
+  },
+  'Detalhado escuro': {
+    bg:'#14171c', water:'#0e2231', park:'#1a2a20', building:'#1e222a',
+    roadHighway:'#93a7cc', roadMajor:'#566079', roadMinor:'#3b424f', label:'#aab2c0',
+    showWater:true, showParks:true, showBuildings:true, showLabels:true,
+    showPaths:false, showBoundaries:false, roadWidth:1
+  },
+  'Blueprint': {
+    bg:'#0f2f66', water:'#0a2450', park:'#123a70', building:'#164180',
+    roadHighway:'#ffffff', roadMajor:'#dbe6ff', roadMinor:'#a9bfe8', label:'#ffffff',
+    showWater:true, showParks:false, showBuildings:true, showLabels:false,
+    showPaths:false, showBoundaries:false, roadWidth:1
+  },
+  'Traço P&B': {
+    bg:'#ffffff', water:'#f0f0f0', park:'#fafafa', building:'#e8e8e8',
+    roadHighway:'#000000', roadMajor:'#111111', roadMinor:'#2e2e2e', label:'#000000',
+    showWater:true, showParks:false, showBuildings:false, showLabels:false,
+    showPaths:true, showBoundaries:false, roadWidth:0.8
+  }
+};
+
+/* ---------------- Geração do estilo MapLibre ---------------- */
+function widthExpr(base, mult){
+  const b = base * mult;
+  return ['interpolate', ['exponential', 1.6], ['zoom'],
+    6, 0.35*b, 10, 0.9*b, 14, 2.4*b, 18, 10*b];
+}
+
+function genStyle(p){
+  const layers = [
+    { id:'bg', type:'background', paint:{ 'background-color': p.bg } }
+  ];
+
+  if (p.showParks){
+    layers.push({ id:'landcover', type:'fill', source:'omt', 'source-layer':'landcover',
+      filter:['in','class','grass','wood','forest','scrub'],
+      paint:{ 'fill-color': p.park, 'fill-opacity':0.55 } });
+    layers.push({ id:'park', type:'fill', source:'omt', 'source-layer':'park',
+      paint:{ 'fill-color': p.park } });
+  }
+  if (p.showWater){
+    layers.push({ id:'water', type:'fill', source:'omt', 'source-layer':'water',
+      paint:{ 'fill-color': p.water } });
+    layers.push({ id:'waterway', type:'line', source:'omt', 'source-layer':'waterway',
+      paint:{ 'line-color': p.water,
+        'line-width': ['interpolate',['linear'],['zoom'], 8,0.5, 14,1.6, 18,3.5] } });
+  }
+  if (p.showBuildings){
+    layers.push({ id:'building', type:'fill', source:'omt', 'source-layer':'building',
+      minzoom:12, paint:{ 'fill-color': p.building } });
+  }
+
+  const lineLayout = { 'line-cap':'round', 'line-join':'round' };
+  if (p.showPaths){
+    layers.push({ id:'road-path', type:'line', source:'omt', 'source-layer':'transportation',
+      filter:['in','class','path','track','pedestrian'], minzoom:13, layout:lineLayout,
+      paint:{ 'line-color': p.roadMinor, 'line-opacity':0.7,
+        'line-width': widthExpr(0.45, p.roadWidth) } });
+  }
+  layers.push({ id:'road-minor', type:'line', source:'omt', 'source-layer':'transportation',
+    filter:['in','class','minor','service','living_street'], minzoom:11, layout:lineLayout,
+    paint:{ 'line-color': p.roadMinor, 'line-width': widthExpr(0.7, p.roadWidth) } });
+  layers.push({ id:'road-major', type:'line', source:'omt', 'source-layer':'transportation',
+    filter:['in','class','primary','secondary','tertiary'], layout:lineLayout,
+    paint:{ 'line-color': p.roadMajor, 'line-width': widthExpr(1.1, p.roadWidth) } });
+  layers.push({ id:'road-highway', type:'line', source:'omt', 'source-layer':'transportation',
+    filter:['in','class','motorway','trunk'], layout:lineLayout,
+    paint:{ 'line-color': p.roadHighway, 'line-width': widthExpr(1.6, p.roadWidth) } });
+
+  if (p.showBoundaries){
+    layers.push({ id:'boundary', type:'line', source:'omt', 'source-layer':'boundary',
+      filter:['<=',['get','admin_level'],4],
+      paint:{ 'line-color': p.label, 'line-opacity':0.4, 'line-dasharray':[3,2],
+        'line-width': ['interpolate',['linear'],['zoom'], 4,0.7, 12,1.8] } });
+  }
+  if (p.showLabels){
+    layers.push({ id:'place-labels', type:'symbol', source:'omt', 'source-layer':'place',
+      filter:['in','class','city','town','village','suburb'],
+      layout:{ 'text-field':['get','name'], 'text-font':FONT,
+        'text-size':['interpolate',['linear'],['zoom'], 6,11, 12,15, 16,18] },
+      paint:{ 'text-color': p.label, 'text-halo-color': p.bg, 'text-halo-width':1.3 } });
+    layers.push({ id:'road-labels', type:'symbol', source:'omt', 'source-layer':'transportation_name',
+      minzoom:14,
+      layout:{ 'symbol-placement':'line', 'text-field':['get','name'], 'text-font':FONT,
+        'text-size':11 },
+      paint:{ 'text-color': p.label, 'text-opacity':0.85,
+        'text-halo-color': p.bg, 'text-halo-width':1.1 } });
+  }
+
+  return {
+    version:8, glyphs:GLYPHS,
+    sources:{ omt:{ type:'vector', url:TILE_JSON } },
+    layers
+  };
+}
+
+function activeStyle(){ return customStyle || genStyle(params); }
+
+/* ---------------- Mercator helpers ---------------- */
+const mercX = lng => (lng+180)/360;
+const mercY = lat => { const s=Math.sin(lat*Math.PI/180); return 0.5 - Math.log((1+s)/(1-s))/(4*Math.PI); };
+const invX = x => x*360-180;
+const invY = y => { const n=Math.PI*(1-2*y); return 180/Math.PI*Math.atan(0.5*(Math.exp(n)-Math.exp(-n))); };
+const worldPx = z => 512*Math.pow(2,z);
+
+/* ---------------- Mapa principal ---------------- */
+params = { ...PRESETS['Detalhado escuro'] };
+
+const map = new maplibregl.Map({
+  container:'map',
+  style: genStyle(params),
+  center:[-73.57,45.51], zoom:11.5,
+  attributionControl:{ customAttribution:'© OpenStreetMap contributors · OpenFreeMap' }
+});
+map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
+
+map.on('error', e => {
+  const msg = (e && e.error && e.error.message) || '';
+  if (/Failed to fetch|NetworkError|load/i.test(msg)) showToast(
+    'Falha ao carregar tiles. Se estiver visualizando dentro de um ambiente restrito, baixe o arquivo HTML e abra localmente no navegador.', 6000);
+});
+
+/* seleção: source + layers */
+map.on('load', () => addSelectionLayers());
+function addSelectionLayers(){
+  if (map.getSource('sel')) return;
+  map.addSource('sel',{ type:'geojson', data:{type:'FeatureCollection',features:[]} });
+  map.addLayer({ id:'sel-fill', type:'fill', source:'sel',
+    paint:{ 'fill-color':'#ff7a45', 'fill-opacity':0.08 } });
+  map.addLayer({ id:'sel-line', type:'line', source:'sel',
+    paint:{ 'line-color':'#ff7a45', 'line-width':2, 'line-dasharray':[2,1.5] } });
+  refreshSelection();
+}
+
+function bboxPolygon(b){
+  return { type:'Feature', properties:{}, geometry:{ type:'Polygon',
+    coordinates:[[[b.w,b.s],[b.e,b.s],[b.e,b.n],[b.w,b.n],[b.w,b.s]]] } };
+}
+
+function refreshSelection(){
+  const src = map.getSource('sel');
+  if (src) src.setData(bbox ? {type:'FeatureCollection',features:[bboxPolygon(bbox)]}
+                            : {type:'FeatureCollection',features:[]});
+  updateHandles();
+  updateReadouts();
+}
+
+/* ---------------- Desenho do retângulo ---------------- */
+const drawBtn = document.getElementById('drawBtn');
+drawBtn.addEventListener('click', () => setDrawMode(!drawMode));
+
+function setDrawMode(on){
+  drawMode = on;
+  drawBtn.classList.toggle('active', on);
+  document.getElementById('drawHint').style.display = on ? 'block' : 'none';
+  map.getCanvasContainer().classList.toggle('crosshair', on);
+  if (on){ map.dragPan.disable(); } else { map.dragPan.enable(); }
+}
+
+let drawStart = null;
+map.on('mousedown', e => {
+  if (!drawMode) return;
+  drawStart = e.lngLat;
+  const move = ev => { setBboxFromCorners(drawStart, ev.lngLat); };
+  const up = ev => {
+    map.off('mousemove', move);
+    setBboxFromCorners(drawStart, ev.lngLat);
+    drawStart = null;
+    setDrawMode(false);
+  };
+  map.on('mousemove', move);
+  map.once('mouseup', up);
+});
+// touch support for drawing
+map.on('touchstart', e => {
+  if (!drawMode || e.points.length!==1) return;
+  e.preventDefault();
+  drawStart = e.lngLat;
+  const move = ev => { ev.preventDefault(); setBboxFromCorners(drawStart, ev.lngLat); };
+  const end = ev => { map.off('touchmove', move); drawStart=null; setDrawMode(false); };
+  map.on('touchmove', move);
+  map.once('touchend', end);
+});
+
+function setBboxFromCorners(a, b){
+  bbox = { w:Math.min(a.lng,b.lng), e:Math.max(a.lng,b.lng),
+           s:Math.min(a.lat,b.lat), n:Math.max(a.lat,b.lat) };
+  refreshSelection();
+}
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  bbox = null; refreshSelection();
+});
+
+/* mover retângulo arrastando o interior */
+map.on('mousedown', 'sel-fill', e => {
+  if (drawMode || !bbox) return;
+  e.preventDefault();
+  const start = e.lngLat, orig = {...bbox};
+  map.dragPan.disable();
+  const move = ev => {
+    const dl = ev.lngLat.lng - start.lng, dt = ev.lngLat.lat - start.lat;
+    bbox = { w:orig.w+dl, e:orig.e+dl, s:orig.s+dt, n:orig.n+dt };
+    refreshSelection();
+  };
+  const up = () => { map.off('mousemove', move); map.dragPan.enable(); };
+  map.on('mousemove', move);
+  map.once('mouseup', up);
+});
+map.on('mouseenter','sel-fill',()=>{ if(!drawMode) map.getCanvas().style.cursor='move'; });
+map.on('mouseleave','sel-fill',()=>{ map.getCanvas().style.cursor=''; });
+
+/* alças de canto */
+function updateHandles(){
+  cornerMarkers.forEach(m=>m.remove());
+  cornerMarkers = [];
+  if (!bbox) return;
+  const corners = [
+    { pos:()=>[bbox.w,bbox.n], set:(l)=>{ bbox.w=l.lng; bbox.n=l.lat; } },
+    { pos:()=>[bbox.e,bbox.n], set:(l)=>{ bbox.e=l.lng; bbox.n=l.lat; } },
+    { pos:()=>[bbox.e,bbox.s], set:(l)=>{ bbox.e=l.lng; bbox.s=l.lat; } },
+    { pos:()=>[bbox.w,bbox.s], set:(l)=>{ bbox.w=l.lng; bbox.s=l.lat; } },
+  ];
+  corners.forEach(c => {
+    const el = document.createElement('div'); el.className='corner-handle';
+    const mk = new maplibregl.Marker({element:el, draggable:true}).setLngLat(c.pos()).addTo(map);
+    mk.on('drag', () => {
+      c.set(mk.getLngLat());
+      // normaliza (se cruzou o lado oposto)
+      if (bbox.w>bbox.e) [bbox.w,bbox.e]=[bbox.e,bbox.w];
+      if (bbox.s>bbox.n) [bbox.s,bbox.n]=[bbox.n,bbox.s];
+      const src = map.getSource('sel');
+      if (src) src.setData({type:'FeatureCollection',features:[bboxPolygon(bbox)]});
+      updateReadouts();
+    });
+    mk.on('dragend', () => updateHandles());
+    cornerMarkers.push(mk);
+  });
+}
+
+/* ---------------- Dimensões / readouts ---------------- */
+const zoomInput  = document.getElementById('zoomInput');
+const widthInput = document.getElementById('widthInput');
+const dimData    = document.getElementById('dimData');
+const bboxData   = document.getElementById('bboxData');
+const dimRibbon  = document.getElementById('dimRibbon');
+const exportBtn  = document.getElementById('exportBtn');
+
+function computeDims(){
+  if (!bbox) return null;
+  const z = parseFloat(zoomInput.value);
+  const wp = worldPx(z);
+  const W = Math.round((mercX(bbox.e)-mercX(bbox.w))*wp);
+  const H = Math.round((mercY(bbox.s)-mercY(bbox.n))*wp);
+  return { W, H, z };
+}
+
+function zoomForWidth(targetW){
+  if (!bbox) return null;
+  const dx = mercX(bbox.e)-mercX(bbox.w);
+  if (dx<=0) return null;
+  return Math.log2(targetW/(dx*512));
+}
+
+zoomInput.addEventListener('input', () => {
+  const d = computeDims();
+  if (d) widthInput.value = d.W;
+  updateReadouts(false);
+});
+widthInput.addEventListener('input', () => {
+  const z = zoomForWidth(parseFloat(widthInput.value)||0);
+  if (z!=null && isFinite(z)) zoomInput.value = Math.min(20, Math.max(2, z)).toFixed(2);
+  updateReadouts(false);
+});
+
+function fmt(n){ return n.toLocaleString('pt-BR'); }
+
+function updateReadouts(syncWidth=true){
+  if (!bbox){
+    bboxData.innerHTML = 'Nenhuma área selecionada.<br>Desenhe um retângulo no mapa.';
+    dimData.textContent = 'Selecione uma área para calcular as dimensões.';
+    dimRibbon.style.display='none';
+    exportBtn.disabled = true;
+    return;
+  }
+  bboxData.innerHTML =
+    `O <b>${bbox.w.toFixed(5)}</b> &nbsp;S <b>${bbox.s.toFixed(5)}</b><br>`+
+    `L <b>${bbox.e.toFixed(5)}</b> &nbsp;N <b>${bbox.n.toFixed(5)}</b>`;
+  const d = computeDims();
+  if (!d) return;
+  if (syncWidth) widthInput.value = d.W;
+  const mp = (d.W*d.H/1e6);
+  const tooBig = d.W>MAX_SINGLE_SIDE || d.H>MAX_SINGLE_SIDE || d.W*d.H>MAX_SINGLE_AREA;
+  const cols=Math.ceil(d.W/BLOCK), rows=Math.ceil(d.H/BLOCK);
+  dimData.innerHTML =
+    `Saída: <b>${fmt(d.W)} × ${fmt(d.H)} px</b> (${mp.toFixed(1)} MP)<br>`+
+    `Blocos de renderização: ${cols} × ${rows} = ${cols*rows}<br>`+
+    (tooBig
+      ? `<span class="dim-warn">Grande demais para PNG único — use ZIP de tiles.</span>`
+      : `<span class="dim-ok">OK para PNG único.</span>`);
+  dimRibbon.innerHTML = `<b>${fmt(d.W)} × ${fmt(d.H)} px</b> @ z${d.z.toFixed(1)}`;
+  dimRibbon.style.display='block';
+  exportBtn.disabled = false;
+  if (tooBig) document.querySelector('input[name=expMode][value=tiles]').checked = true;
+}
+
+/* ---------------- Busca (Nominatim) ---------------- */
+async function doSearch(){
+  const q = document.getElementById('searchInput').value.trim();
+  if (!q) return;
+  try{
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q),
+      { headers:{ 'Accept':'application/json' } });
+    const js = await r.json();
+    if (!js.length){ showToast('Local não encontrado.'); return; }
+    const hit = js[0];
+    if (hit.boundingbox){
+      const [s,n,w,e] = hit.boundingbox.map(Number);
+      map.fitBounds([[w,s],[e,n]], {padding:40, duration:800});
+    } else {
+      map.flyTo({center:[+hit.lon,+hit.lat], zoom:12});
+    }
+  }catch(err){ showToast('Busca indisponível (rede bloqueada?).'); }
+}
+document.getElementById('searchBtn').addEventListener('click', doSearch);
+document.getElementById('searchInput').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
+
+/* ---------------- UI de estilo ---------------- */
+const colorIds = ['bg','water','park','building','roadHighway','roadMajor','roadMinor','label'];
+const togMap = { t_water:'showWater', t_parks:'showParks', t_buildings:'showBuildings',
+                 t_labels:'showLabels', t_paths:'showPaths', t_boundaries:'showBoundaries' };
+
+function syncControlsFromParams(){
+  colorIds.forEach(k => document.getElementById('c_'+k).value = params[k]);
+  Object.entries(togMap).forEach(([id,k]) => document.getElementById(id).checked = params[k]);
+  document.getElementById('roadWidth').value = params.roadWidth;
+  document.getElementById('widthVal').textContent = params.roadWidth.toFixed(1)+'×';
+}
+
+function applyStyle(){
+  customStyle = null; // controles manuais invalidam estilo importado
+  map.setStyle(genStyle(params), {diff:false});
+  map.once('styledata', addSelectionLayers);
+}
+
+colorIds.forEach(k => document.getElementById('c_'+k).addEventListener('input', e => {
+  params[k] = e.target.value; applyStyle();
+}));
+Object.entries(togMap).forEach(([id,k]) =>
+  document.getElementById(id).addEventListener('change', e => {
+    params[k] = e.target.checked; applyStyle();
+  }));
+document.getElementById('roadWidth').addEventListener('input', e => {
+  params.roadWidth = parseFloat(e.target.value);
+  document.getElementById('widthVal').textContent = params.roadWidth.toFixed(1)+'×';
+  applyStyle();
+});
+
+/* presets */
+const presetGrid = document.getElementById('presetGrid');
+Object.keys(PRESETS).forEach(name => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.addEventListener('click', () => {
+    params = { ...PRESETS[name] };
+    syncControlsFromParams();
+    applyStyle();
+    [...presetGrid.children].forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+  });
+  presetGrid.appendChild(b);
+});
+presetGrid.children[3].classList.add('active'); // Detalhado escuro
+syncControlsFromParams();
+
+/* import/export de estilo */
+document.getElementById('exportStyleBtn').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(activeStyle(), null, 2)], {type:'application/json'});
+  triggerDownload(blob, 'map-style.json');
+});
+document.getElementById('importStyleBtn').addEventListener('click', () =>
+  document.getElementById('importStyleFile').click());
+document.getElementById('importStyleFile').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try{
+      const js = JSON.parse(rd.result);
+      if (js.version !== 8 || !js.layers) throw new Error('não é um estilo MapLibre v8');
+      customStyle = js;
+      map.setStyle(js, {diff:false});
+      map.once('styledata', addSelectionLayers);
+      showToast('Estilo importado. Os controles manuais voltam a valer ao serem alterados.');
+    }catch(err){ showToast('JSON inválido: '+err.message); }
+  };
+  rd.readAsText(f);
+  e.target.value='';
+});
+
+/* ---------------- Exportação hi-res ---------------- */
+const progressWrap = document.getElementById('progressWrap');
+const progressFill = document.getElementById('progressFill');
+const progressTxt  = document.getElementById('progressTxt');
+document.getElementById('cancelBtn').addEventListener('click', ()=>{ cancelExport=true; });
+
+function idleOnce(m, timeout=25000){
+  return new Promise(res => {
+    let done=false;
+    const finish=()=>{ if(!done){done=true; res();} };
+    m.once('idle', finish);
+    setTimeout(finish, timeout);
+  });
+}
+
+exportBtn.addEventListener('click', async () => {
+  if (!bbox) return;
+  const d = computeDims();
+  const mode = document.querySelector('input[name=expMode]:checked').value;
+  const embedAttrib = document.getElementById('t_attrib').checked;
+
+  if (mode==='single' && (d.W>MAX_SINGLE_SIDE || d.H>MAX_SINGLE_SIDE || d.W*d.H>MAX_SINGLE_AREA)){
+    showToast('Área grande demais para PNG único neste navegador. Use o modo ZIP de tiles.');
+    return;
+  }
+
+  cancelExport = false;
+  exportBtn.disabled = true;
+  progressWrap.style.display='block';
+  progressFill.style.width='0%';
+  progressTxt.textContent='Preparando renderizador…';
+
+  const cols = Math.ceil(d.W/BLOCK), rows = Math.ceil(d.H/BLOCK), total = cols*rows;
+  const wp = worldPx(d.z);
+  const px0 = mercX(bbox.w)*wp, py0 = mercY(bbox.n)*wp;
+
+  // mapa off-screen dedicado
+  const exMap = new maplibregl.Map({
+    container:'exportMapContainer',
+    style: activeStyle(),
+    center:[0,0], zoom:d.z,
+    interactive:false, attributionControl:false,
+    preserveDrawingBuffer:true, fadeDuration:0, pixelRatio:1
+  });
+  await idleOnce(exMap);
+
+  let bigCanvas=null, bigCtx=null, zip=null;
+  try{
+    if (mode==='single'){
+      bigCanvas = document.createElement('canvas');
+      bigCanvas.width=d.W; bigCanvas.height=d.H;
+      bigCtx = bigCanvas.getContext('2d');
+      if (!bigCtx) throw new Error('Canvas grande não suportado — use ZIP de tiles.');
+    } else {
+      zip = new JSZip();
+      zip.file('LEIA-ME.txt',
+        'Tiles exportados por Street Map Exporter\n'+
+        `Grade: ${cols} colunas x ${rows} linhas | bloco base ${BLOCK}px | zoom ${d.z.toFixed(2)}\n`+
+        `Dimensao total: ${d.W} x ${d.H} px\n`+
+        `BBox (O,S,L,N): ${bbox.w}, ${bbox.s}, ${bbox.e}, ${bbox.n}\n\n`+
+        'Nomeacao: tile_r{linha}_c{coluna}.png (r0_c0 = canto noroeste)\n\n'+
+        'Dados (c) colaboradores do OpenStreetMap, licenca ODbL.\n'+
+        'Tiles vetoriais: OpenFreeMap. Ao publicar, credite "(c) OpenStreetMap".');
+    }
+
+    let done=0;
+    for (let r=0; r<rows && !cancelExport; r++){
+      for (let c=0; c<cols && !cancelExport; c++){
+        const cx = (px0 + c*BLOCK + BLOCK/2)/wp;
+        const cy = (py0 + r*BLOCK + BLOCK/2)/wp;
+        exMap.jumpTo({ center:[invX(cx), invY(cy)], zoom:d.z });
+        await idleOnce(exMap);
+
+        const cw = Math.min(BLOCK, d.W - c*BLOCK);
+        const ch = Math.min(BLOCK, d.H - r*BLOCK);
+        const srcCanvas = exMap.getCanvas();
+
+        if (mode==='single'){
+          bigCtx.drawImage(srcCanvas, 0,0,cw,ch, c*BLOCK, r*BLOCK, cw,ch);
+        } else {
+          const t = document.createElement('canvas');
+          t.width=cw; t.height=ch;
+          t.getContext('2d').drawImage(srcCanvas, 0,0,cw,ch, 0,0,cw,ch);
+          const blob = await new Promise(res=>t.toBlob(res,'image/png'));
+          zip.file(`tile_r${r}_c${c}.png`, blob);
+        }
+        done++;
+        progressFill.style.width = (done/total*100).toFixed(1)+'%';
+        progressTxt.textContent = `Renderizando bloco ${done}/${total}…`;
+      }
+    }
+
+    if (cancelExport){ showToast('Exportação cancelada.'); }
+    else if (mode==='single'){
+      if (embedAttrib) drawAttribution(bigCtx, d.W, d.H);
+      progressTxt.textContent = 'Gerando PNG…';
+      const blob = await new Promise(res=>bigCanvas.toBlob(res,'image/png'));
+      if (!blob) throw new Error('Falha ao gerar PNG (memória insuficiente?). Tente ZIP de tiles.');
+      triggerDownload(blob, `mapa_${d.W}x${d.H}.png`);
+      showToast('PNG exportado ✔');
+    } else {
+      progressTxt.textContent = 'Compactando ZIP…';
+      const blob = await zip.generateAsync({type:'blob'},
+        m => { progressFill.style.width = m.percent.toFixed(0)+'%'; });
+      triggerDownload(blob, `mapa_tiles_${cols}x${rows}.zip`);
+      showToast('ZIP exportado ✔');
+    }
+  }catch(err){
+    showToast('Erro na exportação: '+err.message, 6000);
+  }finally{
+    exMap.remove();
+    progressWrap.style.display='none';
+    exportBtn.disabled = false;
+  }
+});
+
+function drawAttribution(ctx, W, H){
+  const fs = Math.max(14, Math.round(W*0.011));
+  const pad = Math.round(fs*0.6);
+  const txt = '© OpenStreetMap';
+  ctx.font = `${fs}px sans-serif`;
+  const tw = ctx.measureText(txt).width;
+  ctx.fillStyle = 'rgba(255,255,255,0.72)';
+  ctx.fillRect(W-tw-pad*2, H-fs-pad*1.6, tw+pad*2, fs+pad*1.6);
+  ctx.fillStyle = '#333';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(txt, W-tw-pad, H-(fs+pad*1.6)/2);
+}
+
+/* ---------------- utilidades ---------------- */
+function triggerDownload(blob, name){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
+}
+
+let toastTimer=null;
+function showToast(msg, ms=3500){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display='block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>{ t.style.display='none'; }, ms);
+}
+
+updateReadouts();
+</script>
+</body>
+</html>
